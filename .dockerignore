@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+node_modules
+dist
+data
+backups
+.git
+.DS_Store
+npm-debug.log*

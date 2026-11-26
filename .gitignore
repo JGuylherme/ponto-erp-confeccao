@@ -1,0 +1,50 @@
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+
+# Local environment files. Keep only the template in version control.
+.env
+.env.*
+!.env.example
+
+# Local databases, runtime data, uploads, and backups
+data/
+uploads/
+backups/
+storage/
+*.sqlite
+*.sqlite-*
+*.sqlite3*
+*.db
+*.db-*
+*.bak
+*.backup
+*.dump
+
+# Credentials, private keys, and certificates with private material
+secrets/
+credentials*.json
+service-account*.json
+*.key
+*.pem
+*.p8
+*.p12
+*.pfx
+*.jks
+*.keystore
+.npmrc
+!.npmrc.example
+
+# Logs, temporary files, and editor/OS artifacts
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+*.tmp
+*.swp
+.DS_Store
+
+# Test and browser artifacts
+playwright-report/
+test-results/
