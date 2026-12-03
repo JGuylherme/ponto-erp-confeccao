@@ -1,24 +1,60 @@
 import { useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
+import { api } from "../../lib/api-client.js";
 import { PolicyDialog } from "./PolicyDialog.jsx";
 
 export function LoginPage({ onLogin, onRegister, error, busy, legalConfig }) {
-  const [registering, setRegistering] = useState(false);
+  const [mode, setMode] = useState("login"); // login | register | forgot | reset
+  const registering = mode === "register";
   const [showPassword, setShowPassword] = useState(false);
   const [companyName, setCompanyName] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [resetToken, setResetToken] = useState("");
+  const [resetInfo, setResetInfo] = useState("");
+  const [resetError, setResetError] = useState("");
+  const [resetBusy, setResetBusy] = useState(false);
   const [planCode,setPlanCode]=useState("professional");
   const [referralCode,setReferralCode]=useState("");
   const [acceptedTerms,setAcceptedTerms]=useState(false);
   const [acceptedPrivacy,setAcceptedPrivacy]=useState(false);
   const [policy,setPolicy]=useState(null);
 
-  const submit = (event) => {
+  const submit = async (event) => {
     event.preventDefault();
-    if (registering) onRegister({ companyName, name, email, password, planCode, referralCode, acceptedTerms, acceptedPrivacy });
-    else onLogin({ email, password });
+    setResetError("");
+    setResetInfo("");
+    if (mode === "register") {
+      onRegister({ companyName, name, email, password, planCode, referralCode, acceptedTerms, acceptedPrivacy });
+    } else if (mode === "forgot") {
+      setResetBusy(true);
+      try {
+        const res = await api("/auth/forgot-password", { method: "POST", body: JSON.stringify({ email }) });
+        if (res.devResetToken) setResetToken(res.devResetToken);
+        setResetInfo(res.devResetToken ? `${res.message} Token (ambiente local): ${res.devResetToken}` : res.message);
+        setMode("reset");
+      } catch (err) {
+        setResetError(err.message);
+      } finally {
+        setResetBusy(false);
+      }
+    } else if (mode === "reset") {
+      setResetBusy(true);
+      try {
+        await api("/auth/reset-password", { method: "POST", body: JSON.stringify({ token: resetToken, newPassword: password }) });
+        setResetInfo("Senha redefinida com sucesso. Entre com sua nova senha.");
+        setPassword("");
+        setResetToken("");
+        setMode("login");
+      } catch (err) {
+        setResetError(err.message);
+      } finally {
+        setResetBusy(false);
+      }
+    } else {
+      onLogin({ email, password });
+    }
   };
 
   return (
@@ -39,11 +75,23 @@ export function LoginPage({ onLogin, onRegister, error, busy, legalConfig }) {
         </div>
         <div className="login-form-side">
           <div className="login-form-wrap">
-            <h2>{registering ? "Criar conta" : "Entrar"}</h2>
+            <h2>
+              {mode === "register"
+                ? "Criar conta"
+                : mode === "forgot"
+                  ? "Recuperar senha"
+                  : mode === "reset"
+                    ? "Redefinir senha"
+                    : "Entrar"}
+            </h2>
             <p className="login-help">
-              {registering
+              {mode === "register"
                 ? "Cadastre sua confecção para começar."
-                : "Use o e-mail e a senha da sua conta."}
+                : mode === "forgot"
+                  ? "Informe o e-mail da sua conta para gerar o token de redefinição."
+                  : mode === "reset"
+                    ? "Informe o token recebido e defina uma nova senha com pelo menos 12 caracteres."
+                    : "Use o e-mail e a senha da sua conta."}
             </p>
             <form onSubmit={submit} className="login-form">
               {registering && (
@@ -74,46 +122,67 @@ export function LoginPage({ onLogin, onRegister, error, busy, legalConfig }) {
                   <label className="form-field"><span>Código do representante (opcional)</span><input value={referralCode} onChange={event=>setReferralCode(event.target.value)} maxLength={32}/></label>
                 </>
               )}
-              <label className="form-field">
-                <span>E-mail</span>
-                <input
-                  type="email"
-                  autoComplete="username"
-                  placeholder="voce@empresa.com.br"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  required
-                  autoFocus
-                />
-              </label>
-              <label className="form-field">
-                <span>Senha</span>
-                <div className="password-field">
+              {mode !== "reset" && (
+                <label className="form-field">
+                  <span>E-mail</span>
                   <input
-                    type={showPassword ? "text" : "password"}
-                    placeholder="Senha"
-                    value={password}
-                    onChange={(event) => setPassword(event.target.value)}
+                    type="email"
+                    autoComplete="username"
+                    placeholder="voce@empresa.com.br"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
                     required
-                    minLength={registering ? 12 : undefined}
-                    autoComplete={
-                      registering ? "new-password" : "current-password"
-                    }
+                    autoFocus
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((value) => !value)}
-                    aria-label={
-                      showPassword ? "Ocultar senha" : "Mostrar senha"
-                    }
-                  >
-                    {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
-                  </button>
-                </div>
-              </label>
-              {error && (
+                </label>
+              )}
+              {mode === "reset" && (
+                <label className="form-field">
+                  <span>Token de redefinição</span>
+                  <input
+                    type="text"
+                    value={resetToken}
+                    onChange={(event) => setResetToken(event.target.value)}
+                    required
+                    autoFocus
+                  />
+                </label>
+              )}
+              {mode !== "forgot" && (
+                <label className="form-field">
+                  <span>{mode === "reset" ? "Nova senha" : "Senha"}</span>
+                  <div className="password-field">
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      placeholder="Senha"
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                      required
+                      minLength={mode === "register" || mode === "reset" ? 12 : undefined}
+                      autoComplete={
+                        mode === "register" || mode === "reset" ? "new-password" : "current-password"
+                      }
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((value) => !value)}
+                      aria-label={
+                        showPassword ? "Ocultar senha" : "Mostrar senha"
+                      }
+                    >
+                      {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                    </button>
+                  </div>
+                </label>
+              )}
+              {(resetError || error) && (
                 <p className="login-error" role="alert">
-                  {error}
+                  {resetError || error}
+                </p>
+              )}
+              {resetInfo && (
+                <p className="login-note" role="status">
+                  {resetInfo}
                 </p>
               )}
               {registering && (
@@ -121,26 +190,43 @@ export function LoginPage({ onLogin, onRegister, error, busy, legalConfig }) {
               )}
               <button
                 className="button button-primary login-submit"
-                disabled={busy}
+                disabled={busy || resetBusy}
               >
-                {busy
+                {busy || resetBusy
                   ? "Aguarde…"
-                  : registering
+                  : mode === "register"
                     ? "Criar conta"
-                    : "Entrar na conta"}
+                    : mode === "forgot"
+                      ? "Enviar token"
+                      : mode === "reset"
+                        ? "Redefinir senha"
+                        : "Entrar na conta"}
               </button>
             </form>
-            <button
-              type="button"
-              className="auth-switch"
-              onClick={() => {
-                setRegistering((value) => !value);
-              }}
-            >
-              {registering
-                ? "Já tem uma conta? Entrar"
-                : "Criar conta da confecção"}
-            </button>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="auth-switch"
+                onClick={() => {
+                  setResetError("");
+                  setResetInfo("");
+                  setMode(registering ? "login" : "register");
+                }}
+              >
+                {registering ? "Já tem uma conta? Entrar" : "Criar conta da confecção"}
+              </button>
+              <button
+                type="button"
+                className="auth-switch"
+                onClick={() => {
+                  setResetError("");
+                  setResetInfo("");
+                  setMode(mode === "forgot" || mode === "reset" ? "login" : "forgot");
+                }}
+              >
+                {mode === "forgot" || mode === "reset" ? "Voltar ao login" : "Esqueci minha senha"}
+              </button>
+            </div>
           </div>
           <div className="login-copyright">
             © {new Date().getFullYear()} Ponto · <button type="button" onClick={()=>setPolicy("privacy")}>Privacidade</button> · <button type="button" onClick={()=>setPolicy("terms")}>Termos</button>

@@ -10,6 +10,7 @@ import { ProductSpecificationService } from "./product-specification-service.js"
 import { ProductionOrderService } from "./production-order-service.js";
 import { SalesOrderService } from "./sales-order-service.js";
 import { CustomerService } from "./customer-service.js";
+import { FacadeService } from "./facade-service.js";
 import { RecordService } from "./record-service.js";
 import { SqliteRepository } from "../infrastructure/sqlite-repository.js";
 import { hasAccess } from "../domain/access.js";
@@ -44,6 +45,7 @@ function setupDb() {
     "019_subscription_payment_recovery.sql",
     "020_support_retention.sql",
     "021_erp_completeness.sql",
+    "022_security_and_completeness.sql",
   ]) {
     db.exec(readFileSync(new URL(`../infrastructure/migrations/${file}`, import.meta.url), "utf8"));
   }
@@ -164,4 +166,64 @@ test("manual finance entries, projected cashflow, purchase edit/cancel, supplier
   assert.throws(() => records.remove("c1", "suppliers", sup.id, "u1"), /não pode ser excluído/);
   assert.equal(purchases.cancel("c1", "u1", p.id), true);
   assert.equal(records.remove("c1", "suppliers", sup.id, "u1"), true);
+});
+
+test("password reset, session revocation, OP edit, facade edit/cancel, stockSummary, and aligned access", (t) => {
+  const db = setupDb();
+  t.after(() => db.close());
+  const auth = new AuthService(db);
+  const inventory = new InventoryService(db);
+  const specs = new ProductSpecificationService(db);
+  const production = new ProductionOrderService(db, inventory);
+  const facades = new FacadeService(db);
+  const records = new RecordService(new SqliteRepository(db));
+
+  // Password reset & session revocation
+  auth.registerCompany({ companyName: "Segurança Confecção", name: "Clara", email: "clara@seg.com", password: "senha-segura-123" });
+  const oldSession = auth.login("clara@seg.com", "senha-segura-123");
+  assert.ok(auth.session(oldSession.token));
+  const resetReq = auth.requestPasswordReset("clara@seg.com");
+  assert.ok(resetReq?.token);
+  auth.resetPassword(resetReq.token, "nova-senha-segura-789");
+  assert.equal(auth.session(oldSession.token), null);
+  assert.throws(() => auth.resetPassword(resetReq.token, "outra-senha-123456"), /inválido ou expirado/);
+  const s2 = auth.login("clara@seg.com", "nova-senha-segura-789");
+  assert.ok(s2);
+  const s3 = auth.changePassword(s2.user.id, s2.user.companyId, "nova-senha-segura-789", "terceira-senha-999");
+  assert.equal(auth.session(s2.token), null);
+  assert.ok(auth.session(s3.token));
+
+  // Access alignment
+  assert.equal(hasAccess("manager", "audit", "professional"), true);
+  assert.equal(hasAccess("manager", "audit", "essential"), false);
+  assert.equal(hasAccess("production", "support", "essential"), true);
+  assert.equal(hasAccess("sales", "audit", "enterprise"), false);
+
+  // OP edit, Facade edit/cancel, and stockSummary
+  const mat = records.create("c1", "materials", { name: "Malha", supplier: "Têxtil", unit: "m", category: "Tecido", minimum: 5, unitCost: 10 }, "u1");
+  inventory.move("c1", "u1", mat.id, { direction: "in", quantity: 100, reason: "Inicial" });
+  const prod = records.create("c1", "products", { code: "CAM-01", name: "Camiseta", category: "Básicos", sizes: "P, M", colors: "Preto", price: 50 }, "u1");
+  const variant = specs.addVariant("c1", "u1", prod.id, { sku: "CAM-P", color: "Preto", size: "P" });
+  specs.saveRecipe("c1", "u1", prod.id, { lines: [{ materialId: mat.id, quantityPerPiece: 1 }] });
+  const summary = specs.stockSummary("c1");
+  assert.equal(summary[prod.id].variantCount, 1);
+  assert.equal(summary[prod.id].stockOnHand, 0);
+
+  const op = production.create("c1", "u1", { productId: prod.id, assigned: "Equipe A", priority: "Normal", lines: [{ variantId: variant.id, quantity: 10 }] });
+  const opEdited = production.update("c1", "u1", op.id, { priority: "Alta", assigned: "Equipe B", dueDate: "2026-12-20", notes: "Urgente" });
+  assert.equal(opEdited.priority, "Alta");
+  assert.equal(opEdited.assigned, "Equipe B");
+  assert.equal(opEdited.dueDate, "2026-12-20");
+
+  production.advance("c1", "u1", op.id, "separation");
+  production.advance("c1", "u1", op.id, "cutting");
+  production.advance("c1", "u1", op.id, "sewing");
+
+  const fac = records.create("c1", "suppliers", { name: "Facção Beta", type: "Facção · Costura", contact: "118888", city: "SP" }, "u1");
+  const batch = facades.create("c1", "u1", { productionOrderId: op.id, supplierId: fac.id, stage: "sewing", dueDate: "2026-12-18", lines: [{ variantId: variant.id, quantity: 5 }] });
+  const batchEdited = facades.update("c1", "u1", batch.id, { dueDate: "2026-12-22", notes: "Prazo estendido" });
+  assert.equal(batchEdited.dueDate, "2026-12-22");
+  const cancelled = facades.cancel("c1", "u1", batch.id);
+  assert.equal(cancelled.cancelled, true);
+  assert.equal(facades.get("c1", batch.id), null);
 });

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clock3, Plus, RotateCw, XCircle } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clock3, Pencil, Plus, RotateCw, XCircle } from "lucide-react";
 import { api } from "../../lib/api-client.js";
 import { StatusPill } from "../../components/ui/StatusPill.jsx";
 import { ProductionOrderDialog } from "./ProductionOrderDialog.jsx";
@@ -29,6 +29,7 @@ export function ProductionPage({ onNotify, onChanged }) {
   const [employees,setEmployees]=useState([]);const [progressOrder,setProgressOrder]=useState(null);const [employeeManager,setEmployeeManager]=useState(false);
   const [page,setPage]=useState(1);const [pageMeta,setPageMeta]=useState({total:0,pageSize:20});
   const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState(null);
   const [completing, setCompleting] = useState(null);
   const [events, setEvents] = useState({});
   const [details, setDetails] = useState({});
@@ -67,6 +68,21 @@ export function ProductionPage({ onNotify, onChanged }) {
       onNotify("Ordem de produção criada.");
     } catch (createError) {
       onNotify(createError.message);
+    }
+  };
+
+  const updateOrder = async (values) => {
+    try {
+      await api(`/production-orders/${editing.id}`, {
+        method: "PATCH",
+        body: JSON.stringify(values),
+      });
+      setEditing(null);
+      await load();
+      onChanged?.();
+      onNotify("Ordem de produção atualizada.");
+    } catch (updateError) {
+      onNotify(updateError.message);
     }
   };
 
@@ -228,6 +244,7 @@ export function ProductionPage({ onNotify, onChanged }) {
                   stages={workflow}
                   onAdvance={() => advance(order)}
                   onCancel={() => cancel(order)}
+                  onEdit={async()=>{try{setEditing((await api(`/production-orders/${order.id}`)).item)}catch(e){onNotify(e.message)}}}
                   onEvents={() => toggleEvents(order)}
                   onProgress={async()=>{try{setProgressOrder((await api(`/production-orders/${order.id}`)).item)}catch(e){onNotify(e.message)}}}
                 />
@@ -257,6 +274,13 @@ export function ProductionPage({ onNotify, onChanged }) {
           onClose={() => setCreating(false)}
         />
       )}
+      {editing && (
+        <ProductionOrderDialog
+          order={editing}
+          onCreate={updateOrder}
+          onClose={() => setEditing(null)}
+        />
+      )}
       {completing && (
         <ProductionCompletionDialog
           order={completing}
@@ -278,6 +302,7 @@ function ProductionRow({
   stages,
   onAdvance,
   onCancel,
+  onEdit,
   onEvents,
   onProgress,
 }) {
@@ -323,6 +348,11 @@ function ProductionRow({
           {active && (
             <button className="row-edit" onClick={onAdvance}>
               <Check size={13} /> {action}
+            </button>
+          )}
+          {active && (
+            <button className="row-edit" onClick={onEdit}>
+              <Pencil size={13} /> Editar
             </button>
           )}
           {["planning", "separation"].includes(order.status) && (

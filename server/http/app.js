@@ -52,6 +52,37 @@ export function createHttpApp({
   app.use(helmet({ crossOriginResourcePolicy: { policy: "same-site" } }));
   app.use(express.json({ limit: "8mb" }));
   app.use(cookieParser());
+  app.use("/api", (request, response, next) => {
+    if (request.path !== "/health" && tooManyAttempts(`api:${request.ip}`, 240)) {
+      return response.status(429).json({ error: "Muitas requisições. Aguarde um minuto." });
+    }
+    if (
+      ["POST", "PUT", "PATCH", "DELETE"].includes(request.method) &&
+      request.path !== "/webhooks/asaas"
+    ) {
+      const origin = request.get("origin");
+      const host = request.get("host");
+      if (origin && host) {
+        try {
+          if (new URL(origin).host !== host) {
+            return response.status(403).json({ error: "Origem não autorizada." });
+          }
+        } catch {
+          return response.status(403).json({ error: "Origem inválida." });
+        }
+      }
+    }
+    if (
+      request.path.startsWith("/auth") ||
+      request.path.startsWith("/users") ||
+      request.path === "/audit" ||
+      request.path.startsWith("/finance") ||
+      request.path.startsWith("/account")
+    ) {
+      response.set("Cache-Control", "private, no-store");
+    }
+    next();
+  });
   if (process.env.NODE_ENV === "production") {
     const webRoot=resolve(dirname(fileURLToPath(import.meta.url)),"../../dist");
     app.use(express.static(webRoot,{index:false,maxAge:"1h",etag:true}));
@@ -196,13 +227,45 @@ export function createHttpApp({
     response.json({ user: request.user }),
   );
   app.post("/api/auth/change-password", requireUser, (request, response) => {
+    if (tooManyAttempts(`change-pw:${request.user.id}`, 5))
+      return response.status(429).json({ error: "Muitas tentativas. Aguarde um minuto." });
     try {
-      auth.changePassword(
+      const session = auth.changePassword(
         request.user.id,
         request.user.companyId,
         request.body?.currentPassword,
         request.body?.newPassword,
       );
+      response.cookie(SESSION_COOKIE, session.token, {
+        httpOnly: true,
+        sameSite: "strict",
+        secure: process.env.NODE_ENV === "production",
+        expires: new Date(session.expiresAt),
+        path: "/",
+      });
+      return response.json({ ok: true });
+    } catch (error) {
+      return response.status(error.status ?? 400).json({ error: error.message });
+    }
+  });
+  app.post("/api/auth/forgot-password", (request, response) => {
+    if (tooManyAttempts(`forgot-pw:${request.ip}`, 5))
+      return response.status(429).json({ error: "Muitas tentativas. Aguarde um minuto." });
+    const email = String(request.body?.email ?? "").trim();
+    if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+      return response.status(400).json({ error: "Informe um e-mail válido." });
+    const result = auth.requestPasswordReset(email);
+    return response.json({
+      ok: true,
+      message: "Se o e-mail estiver cadastrado, as instruções de redefinição foram geradas.",
+      ...(process.env.NODE_ENV !== "production" && result ? { devResetToken: result.token } : {}),
+    });
+  });
+  app.post("/api/auth/reset-password", (request, response) => {
+    if (tooManyAttempts(`reset-pw:${request.ip}`, 5))
+      return response.status(429).json({ error: "Muitas tentativas. Aguarde um minuto." });
+    try {
+      auth.resetPassword(request.body?.token, request.body?.newPassword);
       return response.json({ ok: true });
     } catch (error) {
       return response.status(error.status ?? 400).json({ error: error.message });
@@ -491,6 +554,16 @@ export function createHttpApp({
     const item=facades.get(request.user.companyId,request.params.id);
     return item?response.json({item}):response.status(404).json({error:"Envio para facção não encontrado."});
   });
+  app.patch("/api/facades/:id", requireUser, (request, response) => {
+    if (!allowed(request, "facades")) return forbidden(response);
+    try { return response.json({item:facades.update(request.user.companyId,request.user.id,request.params.id,request.body??{})}); }
+    catch(error) { return response.status(error.status??400).json({error:error.message}); }
+  });
+  app.post("/api/facades/:id/cancel", requireUser, (request, response) => {
+    if (!allowed(request, "facades")) return forbidden(response);
+    try { return response.json({item:facades.cancel(request.user.companyId,request.user.id,request.params.id)}); }
+    catch(error) { return response.status(error.status??400).json({error:error.message}); }
+  });
   app.post("/api/facades/:id/returns", requireUser, (request, response) => {
     if (!allowed(request, "facades")) return forbidden(response);
     try { return response.status(201).json({item:facades.receive(request.user.companyId,request.user.id,request.params.id,request.body??{})}); }
@@ -568,6 +641,10 @@ export function createHttpApp({
           .json({ error: "Cliente não encontrado ou já inativo." });
   });
 
+  app.get("/api/products/stock-summary", requireUser, (request, response) => {
+    if (!allowed(request, "products")) return forbidden(response);
+    return response.json({ items: productSpecs.stockSummary(request.user.companyId) });
+  });
   app.get("/api/products/:id/variants", requireUser, (request, response) => {
     if (!allowed(request, "products")) return forbidden(response);
     return response.json({
@@ -685,6 +762,23 @@ export function createHttpApp({
       : response
           .status(404)
           .json({ error: "Ordem de produção não encontrada." });
+  });
+  app.patch("/api/production-orders/:id", requireUser, (request, response) => {
+    if (!allowed(request, "production")) return forbidden(response);
+    try {
+      return response.json({
+        item: productionOrders.update(
+          request.user.companyId,
+          request.user.id,
+          request.params.id,
+          request.body ?? {},
+        ),
+      });
+    } catch (error) {
+      return response
+        .status(error.status ?? 400)
+        .json({ error: error.message });
+    }
   });
   app.get(
     "/api/production-orders/:id/events",
@@ -884,6 +978,9 @@ export function createHttpApp({
                 request.params.id,
                 request.user.companyId,
               );
+        if (updated.changes && (!active || password)) {
+          database.prepare("DELETE FROM sessions WHERE user_id = ?").run(request.params.id);
+        }
         if (updated.changes)
           writeAudit(
             database,
@@ -942,7 +1039,7 @@ export function createHttpApp({
   });
 
   app.get("/api/audit", requireUser, (request, response) => {
-    if (!allowed(request, "reports"))
+    if (!allowed(request, "audit"))
       return response
         .status(403)
         .json({ error: "Seu perfil não tem acesso a essa área." });

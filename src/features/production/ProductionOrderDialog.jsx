@@ -2,26 +2,29 @@ import { useEffect, useState } from "react";
 import { Plus, Trash2, X } from "lucide-react";
 import { api } from "../../lib/api-client.js";
 
-export function ProductionOrderDialog({ onCreate, onClose }) {
+export function ProductionOrderDialog({ order = null, onCreate, onClose }) {
+  const editing = Boolean(order);
   const [products, setProducts] = useState([]);
-  const [employees,setEmployees]=useState([]);const [assignedEmployeeId,setAssignedEmployeeId]=useState("");
-  const [productId, setProductId] = useState("");
+  const [employees,setEmployees]=useState([]);const [assignedEmployeeId,setAssignedEmployeeId]=useState(order?.assignedEmployeeId ?? "");
+  const [productId, setProductId] = useState(order?.productId ?? "");
   const [variants, setVariants] = useState([]);
   const [lines, setLines] = useState([{ variantId: "", quantity: "" }]);
-  const [dueDate, setDueDate] = useState("");
-  const [priority, setPriority] = useState("Normal");
-  const [assigned, setAssigned] = useState("");
-  const [notes, setNotes] = useState("");
+  const [dueDate, setDueDate] = useState(order?.dueDate ?? "");
+  const [priority, setPriority] = useState(order?.priority ?? "Normal");
+  const [assigned, setAssigned] = useState(order?.assignedEmployeeId ? "" : (order?.assigned ?? ""));
+  const [notes, setNotes] = useState(order?.notes ?? "");
   const [error, setError] = useState("");
 
   useEffect(() => {
-    api("/products")
-      .then(({ items }) => setProducts(items))
-      .catch((loadError) => setError(loadError.message));
+    if (!editing) {
+      api("/products")
+        .then(({ items }) => setProducts(items))
+        .catch((loadError) => setError(loadError.message));
+    }
     api("/employees").then(({items})=>setEmployees(items.filter(item=>item.active))).catch(()=>{});
-  }, []);
+  }, [editing]);
   useEffect(() => {
-    if (!productId) {
+    if (editing || !productId) {
       setVariants([]);
       return;
     }
@@ -31,10 +34,20 @@ export function ProductionOrderDialog({ onCreate, onClose }) {
         setLines([{ variantId: "", quantity: "" }]);
       })
       .catch((loadError) => setError(loadError.message));
-  }, [productId]);
+  }, [editing, productId]);
   const submit = (event) => {
     event.preventDefault();
     setError("");
+    if (editing) {
+      onCreate({
+        dueDate: dueDate || null,
+        priority,
+        assigned,
+        assignedEmployeeId: assignedEmployeeId || null,
+        notes,
+      });
+      return;
+    }
     onCreate({
       productId,
       dueDate: dueDate || null,
@@ -63,9 +76,9 @@ export function ProductionOrderDialog({ onCreate, onClose }) {
         <div className="dialog-heading">
           <div>
             <p className="eyebrow">PRODUÇÃO</p>
-            <h2 id="production-title">Nova ordem</h2>
+            <h2 id="production-title">{editing ? `Editar ${order.id}` : "Nova ordem"}</h2>
             <p className="movement-balance">
-              A ordem usa a ficha técnica ativa do produto.
+              {editing ? `${order.product} · prazo, prioridade e responsável` : "A ordem usa a ficha técnica ativa do produto."}
             </p>
           </div>
           <button className="icon-button" onClick={onClose} aria-label="Fechar">
@@ -79,21 +92,23 @@ export function ProductionOrderDialog({ onCreate, onClose }) {
         )}
         <form onSubmit={submit}>
           <div className="form-grid">
-            <label className="form-field customer-wide">
-              <span>Produto</span>
-              <select
-                value={productId}
-                onChange={(event) => setProductId(event.target.value)}
-                required
-              >
-                <option value="">Selecione</option>
-                {products.map((product) => (
-                  <option key={product.id} value={product.id}>
-                    {product.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {!editing && (
+              <label className="form-field customer-wide">
+                <span>Produto</span>
+                <select
+                  value={productId}
+                  onChange={(event) => setProductId(event.target.value)}
+                  required
+                >
+                  <option value="">Selecione</option>
+                  {products.map((product) => (
+                    <option key={product.id} value={product.id}>
+                      {product.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label className="form-field">
               <span>Responsável externo ou equipe</span>
               <input
@@ -131,103 +146,107 @@ export function ProductionOrderDialog({ onCreate, onClose }) {
               />
             </label>
           </div>
-          <div className="purchase-lines-heading">
-            <b>Grade da ordem</b>
-            <button
-              type="button"
-              className="button button-outline"
-              disabled={!variants.length||(!assigned.trim()&&!assignedEmployeeId)}
-              onClick={() =>
-                setLines((current) => [
-                  ...current,
-                  { variantId: "", quantity: "" },
-                ])
-              }
-            >
-              <Plus size={14} /> Adicionar variação
-            </button>
-          </div>
-          {!productId ? (
-            <p className="empty-state">Selecione um produto.</p>
-          ) : !variants.length ? (
-            <p className="empty-state">
-              Cadastre as variações do produto antes de abrir a ordem.
-            </p>
-          ) : (
-            <div className="purchase-lines">
-              {lines.map((line, index) => (
-                <div className="purchase-line production-line" key={index}>
-                  <label className="form-field">
-                    <span>Variação</span>
-                    <select
-                      value={line.variantId}
-                      onChange={(event) =>
-                        setLines((current) =>
-                          current.map((item, i) =>
-                            i === index
-                              ? { ...item, variantId: event.target.value }
-                              : item,
-                          ),
-                        )
-                      }
-                      required
-                    >
-                      <option value="">Selecione</option>
-                      {variants
-                        .filter(
-                          (variant) =>
-                            !lines.some(
-                              (item, i) =>
-                                i !== index && item.variantId === variant.id,
-                            ),
-                        )
-                        .map((variant) => (
-                          <option key={variant.id} value={variant.id}>
-                            {variant.sku} · {variant.color} · {variant.size}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                  <label className="form-field">
-                    <span>Quantidade de peças</span>
-                    <input
-                      type="number"
-                      min="1"
-                      step="1"
-                      value={line.quantity}
-                      onChange={(event) =>
-                        setLines((current) =>
-                          current.map((item, i) =>
-                            i === index
-                              ? { ...item, quantity: event.target.value }
-                              : item,
-                          ),
-                        )
-                      }
-                      required
-                    />
-                  </label>
-                  {lines.length > 1 && (
-                    <button
-                      type="button"
-                      className="icon-button purchase-remove"
-                      aria-label="Remover variação"
-                      onClick={() =>
-                        setLines((current) =>
-                          current.filter((_, i) => i !== index),
-                        )
-                      }
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                  )}
+          {!editing && (
+            <>
+              <div className="purchase-lines-heading">
+                <b>Grade da ordem</b>
+                <button
+                  type="button"
+                  className="button button-outline"
+                  disabled={!variants.length||(!assigned.trim()&&!assignedEmployeeId)}
+                  onClick={() =>
+                    setLines((current) => [
+                      ...current,
+                      { variantId: "", quantity: "" },
+                    ])
+                  }
+                >
+                  <Plus size={14} /> Adicionar variação
+                </button>
+              </div>
+              {!productId ? (
+                <p className="empty-state">Selecione um produto.</p>
+              ) : !variants.length ? (
+                <p className="empty-state">
+                  Cadastre as variações do produto antes de abrir a ordem.
+                </p>
+              ) : (
+                <div className="purchase-lines">
+                  {lines.map((line, index) => (
+                    <div className="purchase-line production-line" key={index}>
+                      <label className="form-field">
+                        <span>Variação</span>
+                        <select
+                          value={line.variantId}
+                          onChange={(event) =>
+                            setLines((current) =>
+                              current.map((item, i) =>
+                                i === index
+                                  ? { ...item, variantId: event.target.value }
+                                  : item,
+                              ),
+                            )
+                          }
+                          required
+                        >
+                          <option value="">Selecione</option>
+                          {variants
+                            .filter(
+                              (variant) =>
+                                !lines.some(
+                                  (item, i) =>
+                                    i !== index && item.variantId === variant.id,
+                                ),
+                            )
+                            .map((variant) => (
+                              <option key={variant.id} value={variant.id}>
+                                {variant.sku} · {variant.color} · {variant.size}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                      <label className="form-field">
+                        <span>Quantidade de peças</span>
+                        <input
+                          type="number"
+                          min="1"
+                          step="1"
+                          value={line.quantity}
+                          onChange={(event) =>
+                            setLines((current) =>
+                              current.map((item, i) =>
+                                i === index
+                                  ? { ...item, quantity: event.target.value }
+                                  : item,
+                              ),
+                            )
+                          }
+                          required
+                        />
+                      </label>
+                      {lines.length > 1 && (
+                        <button
+                          type="button"
+                          className="icon-button purchase-remove"
+                          aria-label="Remover variação"
+                          onClick={() =>
+                            setLines((current) =>
+                              current.filter((_, i) => i !== index),
+                            )
+                          }
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              )}
+            </>
           )}
           <div className="dialog-actions">
             <span />
-            {!products.length && <small>Cadastre um produto primeiro.</small>}
+            {!editing && !products.length && <small>Cadastre um produto primeiro.</small>}
             <button
               type="button"
               className="button button-outline"
@@ -237,9 +256,9 @@ export function ProductionOrderDialog({ onCreate, onClose }) {
             </button>
             <button
               className="button button-primary"
-              disabled={!variants.length}
+              disabled={!editing && !variants.length}
             >
-              Criar ordem
+              {editing ? "Salvar alterações" : "Criar ordem"}
             </button>
           </div>
         </form>

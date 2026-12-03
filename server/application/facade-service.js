@@ -70,6 +70,27 @@ export class FacadeService{
       return {batch:this.get(companyId,batchId),returnId,serviceCost:amount};
     })();
   }
+  update(companyId,userId,batchId,input){
+    const {dueDate=null,notes=""}=input??{};
+    if(!optionalDate(dueDate)||typeof notes!=="string"||notes.length>1000)throw invalid("Confira o prazo e as observações.");
+    return this.database.transaction(()=>{
+      const batch=this.get(companyId,batchId);if(!batch)throw missing();
+      if(batch.status==="returned")throw conflict("Não é possível editar um envio já recebido integralmente.");
+      this.database.prepare("UPDATE facade_batches SET due_date=?,notes=? WHERE id=? AND company_id=?").run(dueDate||null,notes.trim()||null,batchId,companyId);
+      audit(this.database,companyId,userId,"updated",batchId);
+      return this.get(companyId,batchId);
+    })();
+  }
+  cancel(companyId,userId,batchId){
+    return this.database.transaction(()=>{
+      const batch=this.get(companyId,batchId);if(!batch)throw missing();
+      if(batch.status!=="sent"||batch.returnedQuantity>0)throw conflict("Apenas envios sem retorno registrado podem ser cancelados.");
+      this.database.prepare("DELETE FROM facade_batch_lines WHERE batch_id=? AND company_id=?").run(batchId,companyId);
+      this.database.prepare("DELETE FROM facade_batches WHERE id=? AND company_id=?").run(batchId,companyId);
+      audit(this.database,companyId,userId,"cancelled",batchId);
+      return {id:batchId,cancelled:true};
+    })();
+  }
 }
 function audit(db,companyId,userId,action,id){db.prepare("INSERT INTO audit_logs (id,company_id,user_id,action,entity,entity_id) VALUES (?,?,?,?,?,?)").run(randomUUID(),companyId,userId,action,"facade_batch",id);}
 function round(n){return Math.round((Number(n)+Number.EPSILON)*100)/100;}

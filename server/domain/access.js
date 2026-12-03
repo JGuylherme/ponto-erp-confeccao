@@ -12,9 +12,12 @@ export const ACCESS = Object.freeze({
     "purchases",
     "finance",
     "reports",
+    "profitability",
+    "audit",
+    "support",
   ],
-  production: ["dashboard", "products", "inventory", "production", "facades"],
-  sales: ["dashboard", "products", "orders", "customers"],
+  production: ["dashboard", "products", "inventory", "production", "facades", "support"],
+  sales: ["dashboard", "products", "orders", "customers", "support"],
 });
 
 export const PLAN_AREAS = Object.freeze({
@@ -41,6 +44,7 @@ export const PLAN_AREAS = Object.freeze({
     "finance",
     "reports",
     "profitability",
+    "audit",
     "plans",
     "support",
   ],

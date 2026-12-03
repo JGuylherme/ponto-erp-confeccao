@@ -29,6 +29,7 @@ export function DataPage({
   const [supplierHistory,setSupplierHistory]=useState(null);
   const [supplierHistoryError,setSupplierHistoryError]=useState("");
   const [reservations,setReservations]=useState({});
+  const [productStock,setProductStock]=useState({});
   const [page,setPage]=useState(1);
   const [sort,setSort]=useState("createdAt");
   const [direction,setDirection]=useState("desc");
@@ -38,6 +39,7 @@ export function DataPage({
   useEffect(()=>{setPage(1);setSort(module?.columns?.[0]?.[0]??"name")},[query,view]);
   useEffect(()=>{
     if(view==="inventory"){api("/inventory/reservations").then(({items})=>setReservations(items??{})).catch(()=>setReservations({}));}
+    if(view==="products"){api("/products/stock-summary").then(({items})=>setProductStock(items??{})).catch(()=>setProductStock({}));}
     if(!pagedCollection){setRemote({items:Array.isArray(records)?records:[],total:Array.isArray(records)?records.length:0,page:1,pageSize:50});return}
     let cancelled=false;
     const params=new URLSearchParams({page:String(page),pageSize:"50",sort,direction,...(query?{query}:{})});
@@ -94,6 +96,22 @@ export function DataPage({
                             </small>
                           )}
                         </>
+                      ) : view === "products" && key === "stock" ? (
+                        (() => {
+                          const s = productStock[row.id];
+                          if (!s) return <span className="cell-muted">Sem grade</span>;
+                          const free = Math.max(0, Number(s.stockOnHand || 0) - Number(s.reservedQuantity || 0));
+                          return (
+                            <>
+                              {Number(s.stockOnHand || 0).toLocaleString("pt-BR")} pç
+                              {Number(s.reservedQuantity || 0) > 0 && (
+                                <small style={{ display: "block" }} className="cell-muted">
+                                  {s.reservedQuantity} reserv. · {free} livre
+                                </small>
+                              )}
+                            </>
+                          );
+                        })()
                       ) : (
                         renderCell(row, key, format)
                       )}

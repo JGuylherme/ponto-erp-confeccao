@@ -502,6 +502,43 @@ export class ProductionOrderService {
     })();
   }
 
+  update(companyId, userId, orderId, input) {
+    if (input?.dueDate !== undefined && !optionalDate(input.dueDate))
+      throw validationError("Confira a previsão de entrega.");
+    const dueDate = input?.dueDate ? input.dueDate : null;
+    const priority = input?.priority === "Alta" ? "Alta" : input?.priority === "Normal" ? "Normal" : null;
+    const assignedEmployeeId = input?.assignedEmployeeId === undefined ? undefined : (input.assignedEmployeeId || null);
+    const assigned = typeof input?.assigned === "string" ? input.assigned.trim() : undefined;
+    const notes = input?.notes === undefined ? undefined : cleanNotes(input.notes);
+    return this.database.transaction(() => {
+      const order = this.get(companyId, orderId);
+      if (!order) throw notFound();
+      if (["completed", "cancelled"].includes(order.status))
+        throw conflict("Não é possível editar uma ordem finalizada ou cancelada.");
+      let nextEmployeeId = assignedEmployeeId === undefined ? order.assignedEmployeeId : assignedEmployeeId;
+      let nextAssigned = assigned === undefined ? order.assigned : assigned;
+      if (assignedEmployeeId !== undefined && nextEmployeeId) {
+        const employee = this.database
+          .prepare("SELECT id,name FROM employees WHERE id=? AND company_id=? AND active=1")
+          .get(nextEmployeeId, companyId);
+        if (!employee) throw validationError("Selecione um funcionário ativo desta empresa.");
+        nextAssigned = employee.name;
+      }
+      if (!nextAssigned) throw validationError("Informe um responsável ou selecione um funcionário.");
+      if (nextAssigned.length > 120) throw validationError("O responsável deve ter no máximo 120 caracteres.");
+      const nextDueDate = input?.dueDate === undefined ? order.dueDate : dueDate;
+      const nextPriority = priority ?? order.priority;
+      const nextNotes = notes === undefined ? order.notes : notes;
+      this.database
+        .prepare(
+          "UPDATE production_orders SET due_date=?, priority=?, assigned=?, assigned_employee_id=?, notes=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND company_id=?",
+        )
+        .run(nextDueDate, nextPriority, nextAssigned, nextEmployeeId ?? null, nextNotes, orderId, companyId);
+      this.#audit(companyId, userId, "updated", orderId);
+      return this.get(companyId, orderId);
+    })();
+  }
+
   events(companyId, orderId) {
     if (!this.get(companyId, orderId)) return null;
     return this.database

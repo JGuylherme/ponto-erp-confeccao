@@ -56,6 +56,7 @@ const ProductProfitabilityPage = lazy(() => import("../features/reports/ProductP
 const PlansPage = lazy(() => import("../features/plans/PlansPage.jsx").then((module) => ({ default: module.PlansPage })));
 const SupportPage = lazy(() => import("../features/support/SupportPage.jsx").then((module) => ({ default: module.SupportPage })));
 const ReportsPage = lazy(() => import("../features/reports/ReportsPage.jsx").then((module) => ({ default: module.ReportsPage })));
+const AuditPage = lazy(() => import("../features/audit/AuditPage.jsx").then((module) => ({ default: module.AuditPage })));
 import { LoginPage } from "../features/auth/LoginPage.jsx";
 import { Toast } from "../components/ui/Toast.jsx";
 
@@ -451,6 +452,8 @@ export function App() {
             <Suspense fallback={<p className="empty-state">Carregando rentabilidade…</p>}><ProductProfitabilityPage /></Suspense>
           ) : view === "reports" ? (
             <Suspense fallback={<p className="empty-state">Carregando relatórios…</p>}><ReportsPage /></Suspense>
+          ) : view === "audit" ? (
+            <Suspense fallback={<p className="empty-state">Carregando auditoria…</p>}><AuditPage query={query} /></Suspense>
           ) : view === "plans" ? (
             <Suspense fallback={<p className="empty-state">Carregando planos…</p>}><PlansPage onNotify={notify} onActivated={onBillingActivated} legalConfig={legalConfig}/></Suspense>
           ) : view === "support" ? (

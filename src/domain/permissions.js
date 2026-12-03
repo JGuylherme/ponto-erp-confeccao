@@ -14,7 +14,9 @@ export const ROLES = Object.freeze({
       "purchases",
       "finance",
       "reports",
-      "profitability","support",
+      "profitability",
+      "audit",
+      "support",
     ],
   },
   production: {
@@ -51,6 +53,7 @@ export const PLAN_AREAS = Object.freeze({
     "finance",
     "reports",
     "profitability",
+    "audit",
     "plans",
     "support",
   ],

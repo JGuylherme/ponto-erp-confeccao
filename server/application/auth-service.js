@@ -141,15 +141,91 @@ export class AuthService {
       error.status = 401;
       throw error;
     }
+    const token = randomBytes(32).toString("base64url");
+    const expiresAt = Date.now() + SESSION_DURATION;
     this.database.transaction(() => {
       this.database
         .prepare("UPDATE users SET password_hash = ? WHERE id = ? AND company_id = ?")
         .run(hashPassword(newPassword), userId, companyId);
+      // Revoke all previous sessions on password change and issue a fresh session
+      this.database.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+      this.database
+        .prepare("INSERT INTO sessions (token_hash,user_id,expires_at) VALUES (?,?,?)")
+        .run(digest(token), userId, expiresAt);
       this.database
         .prepare(
           "INSERT INTO audit_logs (id,company_id,user_id,action,entity,entity_id) VALUES (?,?,?,?,?,?)",
         )
         .run(randomUUID(), companyId, userId, "password.changed", "user", userId);
+    })();
+    return { token, expiresAt };
+  }
+
+  requestPasswordReset(email) {
+    if (typeof email !== "string" || !email.trim()) return null;
+    const user = this.database
+      .prepare(
+        "SELECT id, company_id, email FROM users WHERE email = ? COLLATE NOCASE AND active = 1",
+      )
+      .get(email.trim());
+    if (!user) return null;
+    const token = randomBytes(32).toString("base64url");
+    const expiresAt = Date.now() + 1000 * 60 * 30;
+    this.database.transaction(() => {
+      this.database
+        .prepare("DELETE FROM password_reset_tokens WHERE user_id = ? AND used_at IS NULL")
+        .run(user.id);
+      this.database
+        .prepare(
+          "INSERT INTO password_reset_tokens (id,user_id,company_id,token_hash,expires_at) VALUES (?,?,?,?,?)",
+        )
+        .run(randomUUID(), user.id, user.company_id, digest(token), expiresAt);
+      this.database
+        .prepare(
+          "INSERT INTO audit_logs (id,company_id,user_id,action,entity,entity_id) VALUES (?,?,?,?,?,?)",
+        )
+        .run(randomUUID(), user.company_id, user.id, "password_reset.requested", "user", user.id);
+    })();
+    return { token, expiresAt, userId: user.id, companyId: user.company_id };
+  }
+
+  resetPassword(token, newPassword) {
+    if (
+      typeof token !== "string" ||
+      !token.trim() ||
+      typeof newPassword !== "string" ||
+      newPassword.length < 12 ||
+      newPassword.length > 256
+    ) {
+      const error = new Error(
+        "Informe o token válido e uma nova senha com 12 a 256 caracteres.",
+      );
+      error.status = 400;
+      throw error;
+    }
+    const row = this.database
+      .prepare(
+        "SELECT prt.id, prt.user_id, prt.company_id, prt.expires_at, u.active FROM password_reset_tokens prt JOIN users u ON u.id = prt.user_id WHERE prt.token_hash = ? AND prt.used_at IS NULL",
+      )
+      .get(digest(token.trim()));
+    if (!row || !row.active || row.expires_at < Date.now()) {
+      const error = new Error("Token de redefinição inválido ou expirado.");
+      error.status = 400;
+      throw error;
+    }
+    this.database.transaction(() => {
+      this.database
+        .prepare("UPDATE users SET password_hash = ? WHERE id = ? AND company_id = ?")
+        .run(hashPassword(newPassword), row.user_id, row.company_id);
+      this.database
+        .prepare("UPDATE password_reset_tokens SET used_at = CURRENT_TIMESTAMP WHERE id = ?")
+        .run(row.id);
+      this.database.prepare("DELETE FROM sessions WHERE user_id = ?").run(row.user_id);
+      this.database
+        .prepare(
+          "INSERT INTO audit_logs (id,company_id,user_id,action,entity,entity_id) VALUES (?,?,?,?,?,?)",
+        )
+        .run(randomUUID(), row.company_id, row.user_id, "password_reset.completed", "user", row.user_id);
     })();
     return true;
   }

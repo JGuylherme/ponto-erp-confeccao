@@ -17,6 +17,23 @@ export class ProductSpecificationService {
       .all(companyId, productId);
   }
 
+  stockSummary(companyId) {
+    const rows = this.database
+      .prepare(
+        `
+      SELECT product_id AS productId,
+        COALESCE(SUM(stock_on_hand), 0) AS stockOnHand,
+        COALESCE(SUM(reserved_quantity), 0) AS reservedQuantity,
+        COUNT(*) AS variantCount
+      FROM product_variants
+      WHERE company_id = ? AND active = 1
+      GROUP BY product_id
+    `,
+      )
+      .all(companyId);
+    return Object.fromEntries(rows.map((row) => [row.productId, row]));
+  }
+
   addVariant(companyId, userId, productId, input) {
     const sku = text(input?.sku);
     const color = text(input?.color);
